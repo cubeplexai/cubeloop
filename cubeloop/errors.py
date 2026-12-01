@@ -206,6 +206,26 @@ _CONTENT_FILTER_PATTERNS = (
     re.compile(r"refused to (?:answer|respond)", re.IGNORECASE),
 )
 
+_UNAVAILABLE_CODES = frozenset(
+    {
+        "server_error",
+        "internal_error",
+        "upstream_error",
+        "bad_gateway",
+        "service_unavailable",
+    }
+)
+
+# In-stream SSE error events (HTTP 200) carry no status code and arrive as raw
+# APIError; recognize mid-stream disconnect wording as transient unavailability.
+_UNAVAILABLE_PATTERNS = (
+    re.compile(r"upstream stream closed", re.IGNORECASE),
+    re.compile(
+        r"stream closed before .*(?:finish_reason|complete|completion|end)",
+        re.IGNORECASE,
+    ),
+)
+
 _SPECIFIC_ERROR_CODES = frozenset(
     {
         "model_not_found",
@@ -379,6 +399,19 @@ def _looks_like_content_filtered(*, code: str | None, msg: str) -> bool:
     return any(pat.search(msg) for pat in _CONTENT_FILTER_PATTERNS)
 
 
+def _looks_like_provider_unavailable(
+    *,
+    status: int | None,
+    code: str | None,
+    msg: str,
+) -> bool:
+    if status is not None and 500 <= status < 600:
+        return True
+    if code in _UNAVAILABLE_CODES:
+        return True
+    return any(pat.search(msg) for pat in _UNAVAILABLE_PATTERNS)
+
+
 def classify_string_error(
     message: str,
     *,
@@ -446,7 +479,7 @@ def classify_string_error(
             error_code=code,
         )
 
-    if status_code is not None and 500 <= status_code < 600:
+    if _looks_like_provider_unavailable(status=status_code, code=code, msg=msg):
         return ProviderUnavailable(
             msg,
             provider=provider,
@@ -696,7 +729,7 @@ def classify_and_raise(
             error_code=error_code,
         ) from exc
 
-    if status is not None and 500 <= status < 600:
+    if _looks_like_provider_unavailable(status=status, code=error_code, msg=msg):
         raise ProviderUnavailable(
             msg,
             provider=provider,
