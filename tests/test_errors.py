@@ -206,6 +206,23 @@ class TestClassifyProviderUnavailable:
         with pytest.raises(ProviderUnavailable):
             classify_and_raise(exc, model=_model())
 
+    def test_in_stream_upstream_closed_without_status_raises_provider_unavailable(
+        self,
+    ) -> None:
+        exc = _FakeExc("upstream stream closed before any chunk carried finish_reason")
+        with pytest.raises(ProviderUnavailable) as ei:
+            classify_and_raise(exc, model=_model())
+        assert ei.value.status_code is None
+
+    def test_in_stream_server_error_code_without_status_raises_provider_unavailable(
+        self,
+    ) -> None:
+        exc = _FakeExc("something went wrong")
+        exc.code = "server_error"  # type: ignore[attr-defined]
+        with pytest.raises(ProviderUnavailable) as ei:
+            classify_and_raise(exc, model=_model())
+        assert ei.value.error_code == "server_error"
+
 
 class TestClassifyProviderBadRequest:
     def test_generic_400_raises_provider_bad_request(self) -> None:
