@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.3] - 2026-12-01
+
+### Fixed
+
+- **Classify in-stream upstream disconnects as `ProviderUnavailable` (`#260`).**
+  When an upstream LLM proxy closes an HTTP 200 SSE stream prematurely and
+  emits an in-stream `error` event (e.g. `openai.APIError` with
+  `status_code=None` and `"upstream stream closed before any chunk carried
+  finish_reason"`, or transient error codes like `server_error` /
+  `upstream_error` / `bad_gateway`), `classify_string_error()` and
+  `classify_and_raise()` now map it to `ProviderUnavailable` so same-model
+  retries and model failover trigger instead of aborting the run.
+
 ## [0.16.2] - 2026-11-23
 
 ### Fixed
@@ -990,7 +1003,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **[0.2.0]** - 2026-05-10 — see the [release notes](https://github.com/cubeplexai/cubepi/releases/tag/v0.2.0).
 - **[0.1.0]** - 2026-05-09 — initial release. See the [release notes](https://github.com/cubeplexai/cubepi/releases/tag/v0.1.0).
 
-[Unreleased]: https://github.com/cubeplexai/cubeloop/compare/v0.16.2...HEAD
+[Unreleased]: https://github.com/cubeplexai/cubeloop/compare/v0.16.3...HEAD
+[0.16.3]: https://github.com/cubeplexai/cubeloop/compare/v0.16.2...v0.16.3
 [0.16.2]: https://github.com/cubeplexai/cubeloop/compare/v0.16.1...v0.16.2
 [0.16.1]: https://github.com/cubeplexai/cubeloop/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/cubeplexai/cubeloop/compare/v0.15.3...v0.16.0
