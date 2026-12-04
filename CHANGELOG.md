@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Preserve todo finalization guard retries across `write_todos` turns (`#263`).**
   `TodoListMiddleware.after_model_response()` no longer resets
   `todo_guard_retries` when a turn only calls `write_todos` with unfinished
-  items remaining, preventing an infinite `write_todos` <-> plain-text loop and
+  items remaining, preventing an infinite `write_todos` / plain-text loop and
   allowing the guard to escalate to `todo_blocked` after 3 retries.
 
 ### Added
