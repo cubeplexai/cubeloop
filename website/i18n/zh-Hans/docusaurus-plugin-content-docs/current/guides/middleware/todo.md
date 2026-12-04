@@ -51,19 +51,18 @@ agent = Agent(
 该工具接受 `todos` 列表，以及可选的 `wait_for_tasks` 任务 ID。每个 Todo 包含：
 
 - `content` — 简短的任务描述。
-- `status` — `"pending"`、`"in_progress"` 或 `"completed"` 之一。
+- `status` — `"pending"`、`"in_progress"`、`"blocked"` 或 `"completed"` 之一。
 
 模型每次调用都会替换整个列表。middleware 会验证 payload，拒绝会使列表进入不一致状态的调用：
 
 - `content` 不能为空字符串。
-- 除非所有条目都已 `"completed"`，否则恰好只能有一条 `"in_progress"`。
+- 除非所有条目都已 `"completed"`，或当前没有 `"in_progress"` 且至少有一条 `"blocked"`（等待用户确认或外部输入），否则恰好只能有一条 `"in_progress"`。
 - 同一轮中多次调用 `write_todos` 会被拒绝，列表回滚到本轮开始前的状态。
 - 只有当之前所有条目都已完成时，才允许传入空列表。
 
 ## 完成守卫
 
-当模型在未完成条目仍存在的情况下给出纯文本回复（无工具调用）时，middleware
-会注入一条纠正消息，将模型循环回一轮以更新待办列表。强制轮完成后，运行正常继续。
+当模型在未完成条目仍存在的情况下给出纯文本回复（无工具调用）时——除非列表处于无 `"in_progress"` 且有 `"blocked"` 条目的暂停状态——middleware 会注入一条纠正消息，将模型循环回一轮以更新待办列表。若连续触发守卫达到重试上限（3 次），则会升级为熔断停止，避免无限循环。
 
 这防止了模型完成工作后忘记将条目标为已完成就直接回复的常见情况。
 

@@ -89,7 +89,8 @@ It is important to skip using this tool when:
 
 1. **Task States**: Use these states to track progress:
    - pending: Task not yet started
-   - in_progress: Currently working on (unless all tasks are completed, only one task should be in_progress)
+   - in_progress: Currently working on (unless all tasks are completed or blocked, only one task should be in_progress)
+   - blocked: Task is paused waiting for user approval, confirmation, or external input (when blocked and no task is in_progress, you may pause and wait for the user)
    - completed: Task finished successfully
 
 2. **Task Management**:
@@ -98,11 +99,12 @@ It is important to skip using this tool when:
    - Complete current tasks before starting new ones
    - Remove tasks that are no longer relevant from the list entirely
    - IMPORTANT: When you write this todo list, you should mark your first task as in_progress immediately!.
-   - IMPORTANT: Unless all tasks are completed, only one task should be in_progress.
+   - IMPORTANT: Unless all tasks are completed or blocked, only one task should be in_progress.
 
 3. **Task Completion Requirements**:
    - ONLY mark a task as completed when you have FULLY accomplished it
-   - If you encounter errors, blockers, or cannot finish, keep the task as in_progress
+   - If you are waiting for user approval, confirmation, or input before proceeding, mark the waiting task as blocked instead of leaving it in_progress
+   - If you encounter other errors or cannot finish, keep the task as in_progress or mark it blocked if waiting externally
    - When blocked, create a new task describing what needs to be resolved
    - Never mark a task as completed if:
      - There are unresolved issues or errors
@@ -136,7 +138,8 @@ This tool is very helpful for planning complex objectives, and for breaking down
 It is critical that you mark todos as completed as soon as you are done with a step. Do not batch up multiple steps before marking them as completed.
 For simple objectives that only require a few steps, it is better to just complete the objective directly and NOT use this tool.
 Writing todos takes time and tokens, use it when it is helpful for managing complex many-step problems! But not for simple few-step requests.
-- Unless all tasks are completed, only one task should be in_progress.
+- Unless all tasks are completed or blocked, only one task should be in_progress.
+- If a task requires user approval or external input before continuing, mark it as `blocked` so the turn can pause cleanly.
 
 ## Important To-Do List Usage Notes to Remember
 - The `write_todos` tool should never be called multiple times in parallel.
@@ -147,7 +150,7 @@ class Todo(TypedDict):
     """A single todo item with content and status."""
 
     content: str
-    status: Literal["pending", "in_progress", "completed"]
+    status: Literal["pending", "in_progress", "blocked", "completed"]
 
 
 TodoGuardType: TypeAlias = Literal["finalization"]
@@ -178,9 +181,10 @@ _STALE_REMINDER_TEXT = (
 def _guard_error_message(guard_type: TodoGuardType) -> str:
     return (
         "The todo list still has unfinished items. Call write_todos to update the "
-        "remaining items. Your detailed response was already delivered to the user — "
-        "after updating the list, give only a brief one-sentence closing. "
-        "Do not repeat or re-summarize your earlier response."
+        "remaining items (mark finished tasks as completed, or mark tasks waiting on "
+        "user approval or external input as blocked). Your detailed response was already "
+        "delivered to the user — after updating the list, give only a brief "
+        "one-sentence closing. Do not repeat or re-summarize your earlier response."
     )
 
 
@@ -200,15 +204,32 @@ def _unfinished_todos(todos: list[Todo] | None) -> list[Todo]:
     return [todo for todo in (todos or []) if todo["status"] != "completed"]
 
 
+def _allows_paused_finalization(todos: list[Todo] | None) -> bool:
+    """True when todos are explicitly paused on blocked items with nothing in_progress."""
+    if not todos:
+        return False
+    has_blocked = any(todo["status"] == "blocked" for todo in todos)
+    has_in_progress = any(todo["status"] == "in_progress" for todo in todos)
+    return has_blocked and not has_in_progress
+
+
 def _write_todos_payload_error(todos: list[Todo]) -> str | None:
     if any(not todo["content"].strip() for todo in todos):
         return "Error: Todo content cannot be empty."
 
     in_progress_count = sum(1 for todo in todos if todo["status"] == "in_progress")
-    if in_progress_count == 0 and any(todo["status"] != "completed" for todo in todos):
-        return "Error: Unless all tasks are completed, exactly one todo must be in_progress."
+    has_blocked = any(todo["status"] == "blocked" for todo in todos)
+    has_unfinished = any(todo["status"] != "completed" for todo in todos)
+    if in_progress_count == 0 and has_unfinished and not has_blocked:
+        return (
+            "Error: Unless all tasks are completed or blocked, "
+            "exactly one todo must be in_progress."
+        )
     if in_progress_count > 1:
-        return "Error: Unless all tasks are completed, exactly one todo must be in_progress."
+        return (
+            "Error: Unless all tasks are completed or blocked, "
+            "exactly one todo must be in_progress."
+        )
 
     return None
 
@@ -259,10 +280,10 @@ def _validated_write_todos_payload(
                 "Error: Received invalid `write_todos` payload. Each todo must include "
                 "`content` and `status` fields."
             )
-        if todo["status"] not in {"pending", "in_progress", "completed"}:
+        if todo["status"] not in {"pending", "in_progress", "blocked", "completed"}:
             return None, (
                 "Error: Received invalid `write_todos` payload. Todo status must be one of "
-                "`pending`, `in_progress`, or `completed`."
+                "`pending`, `in_progress`, `blocked`, or `completed`."
             )
 
     return cast("list[Todo]", todos), None
@@ -964,13 +985,23 @@ class TodoListMiddleware(Middleware):
         # --- finalization hard guard ----------------------------------------
         # NOTE: _guard_response reads extra["todo_guard_retries"] directly, so
         # we must call it BEFORE resetting retries in the clean-pass section below.
-        if unfinished and _pure_text_assistant_response(last_assistant_msg):
+        paused_on_blocked = _allows_paused_finalization(extra.get("todos"))
+        if (
+            unfinished
+            and not paused_on_blocked
+            and _pure_text_assistant_response(last_assistant_msg)
+        ):
             if await self._task_wait_allows_finalization(ctx, signal):
                 return None
             return self._guard_response(extra, "finalization")
 
         # --- clean pass: commit deferred state updates ----------------------
-        extra["todo_guard_retries"] = _reset_guard_retries()
+        # Do not clear guard retries when the model only called write_todos in
+        # response to a guard nudge with unfinished todos remaining; otherwise
+        # alternating write_todos <-> plain-text turns reset the counter to 0
+        # forever and never reach the blocked-guard escalation threshold.
+        if not unfinished or paused_on_blocked or has_non_todo_tools:
+            extra["todo_guard_retries"] = _reset_guard_retries()
         if extra.get("todo_guard_suppressed"):
             extra["todo_guard_suppressed"] = None
         if stale_count_new is not None:

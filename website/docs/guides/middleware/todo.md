@@ -61,13 +61,13 @@ The lambda is evaluated after construction. On recovery, call
 The tool accepts a `todos` list and optional `wait_for_tasks` task IDs. Each Todo has:
 
 - `content` — a short task description.
-- `status` — one of `"pending"`, `"in_progress"`, or `"completed"`.
+- `status` — one of `"pending"`, `"in_progress"`, `"blocked"`, or `"completed"`.
 
 The model replaces the entire list on every call. The middleware validates the
 payload and rejects calls that would leave the list in an inconsistent state:
 
 - Empty content strings are rejected.
-- Exactly one item must be `"in_progress"` unless all items are `"completed"`.
+- Exactly one item must be `"in_progress"` unless all items are `"completed"` or at least one item is `"blocked"` with nothing `"in_progress"`.
 - Calling `write_todos` more than once in a single turn is rejected; the list
   rolls back to its pre-turn state.
 - An empty list is only accepted when all prior items were already completed.
@@ -75,9 +75,11 @@ payload and rejects calls that would leave the list in an inconsistent state:
 ## Finalization guard
 
 When the model delivers a plain-text response (no tool calls) while unfinished
-items remain in the list, the middleware injects a correction message and loops
-the model back for one extra turn to update the checklist. After that forced
-turn the run proceeds normally regardless of what the model does.
+items remain in the list (unless paused on `"blocked"` items with no
+`"in_progress"` item), the middleware injects a correction message and loops
+the model back to update the checklist. After repeated guard triggers (3
+retries), it escalates to a blocked-guard stop so the run cannot loop
+indefinitely.
 
 This prevents the common pattern where a model completes work but forgets to
 mark items as done before responding.
