@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.4] - 2026-12-03
+
+### Fixed
+
+- **Preserve todo finalization guard retries across `write_todos` turns (`#263`).**
+  `TodoListMiddleware.after_model_response()` no longer resets
+  `todo_guard_retries` when a turn only calls `write_todos` with unfinished
+  items remaining, preventing an infinite `write_todos` <-> plain-text loop and
+  allowing the guard to escalate to `todo_blocked` after 3 retries.
+
+### Added
+
+- **`blocked` status for `write_todos` (`#263`).**
+  Added `"blocked"` to `Todo.status` (`pending | in_progress | blocked |
+  completed`) so the model can explicitly pause on tasks awaiting user approval
+  or external input (with no `in_progress` item) and end the turn cleanly.
+
 ## [0.16.3] - 2026-12-01
 
 ### Fixed
@@ -1003,7 +1020,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **[0.2.0]** - 2026-05-10 — see the [release notes](https://github.com/cubeplexai/cubepi/releases/tag/v0.2.0).
 - **[0.1.0]** - 2026-05-09 — initial release. See the [release notes](https://github.com/cubeplexai/cubepi/releases/tag/v0.1.0).
 
-[Unreleased]: https://github.com/cubeplexai/cubeloop/compare/v0.16.3...HEAD
+[Unreleased]: https://github.com/cubeplexai/cubeloop/compare/v0.16.4...HEAD
+[0.16.4]: https://github.com/cubeplexai/cubeloop/compare/v0.16.3...v0.16.4
 [0.16.3]: https://github.com/cubeplexai/cubeloop/compare/v0.16.2...v0.16.3
 [0.16.2]: https://github.com/cubeplexai/cubeloop/compare/v0.16.1...v0.16.2
 [0.16.1]: https://github.com/cubeplexai/cubeloop/compare/v0.16.0...v0.16.1
