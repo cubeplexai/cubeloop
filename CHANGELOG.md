@@ -7,9 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.5] - 2026-12-07
+
 ### Added
 
-- **`_OneShotSession.generate_message()` and `options=` for `Tracer.oneshot()`.**
+- **`_OneShotSession.generate_message()` and `options=` for `Tracer.oneshot()` (`#265`).**
   `generate_message()` returns the provider's `AssistantMessage` (usage, the
   model that answered) instead of just the text. It still records the prompt
   and reply on the root `invoke_agent` span. `generate()` and
@@ -21,7 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **One-shot provider errors raise `OneShotProviderError`.** It subclasses
+- **One-shot provider errors raise `OneShotProviderError` (`#265`).** It subclasses
   `RuntimeError`, so existing handlers still catch it, and `.response` holds the
   provider's `AssistantMessage` (`status_code`, `retry_after`, `error_type`).
   The root span's `error.type` is now `OneShotProviderError` instead of
@@ -1040,7 +1042,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **[0.2.0]** - 2026-05-10 — see the [release notes](https://github.com/cubeplexai/cubepi/releases/tag/v0.2.0).
 - **[0.1.0]** - 2026-05-09 — initial release. See the [release notes](https://github.com/cubeplexai/cubepi/releases/tag/v0.1.0).
 
-[Unreleased]: https://github.com/cubeplexai/cubeloop/compare/v0.16.4...HEAD
+[Unreleased]: https://github.com/cubeplexai/cubeloop/compare/v0.16.5...HEAD
+[0.16.5]: https://github.com/cubeplexai/cubeloop/compare/v0.16.4...v0.16.5
 [0.16.4]: https://github.com/cubeplexai/cubeloop/compare/v0.16.3...v0.16.4
 [0.16.3]: https://github.com/cubeplexai/cubeloop/compare/v0.16.2...v0.16.3
 [0.16.2]: https://github.com/cubeplexai/cubeloop/compare/v0.16.1...v0.16.2
