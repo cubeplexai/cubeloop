@@ -260,6 +260,37 @@ async with tracer.oneshot(
     )
 ```
 
+Use `session.generate_message(...)` instead when you need the whole
+`AssistantMessage`, for example `usage` for billing or the `model_id` that
+answered. Both methods take an optional `options=StreamOptions(...)` that is
+passed to the provider, for example to turn reasoning off for a
+latency-sensitive call. If those options have no `signal`, the session adds one,
+so cancelling the call still stops the provider stream.
+
+```python
+from cubeloop.providers.base import ReasoningControl, StreamOptions
+from cubeloop.tracing import OneShotProviderError
+
+async with tracer.oneshot(model=model, operation="classify") as session:
+    try:
+        response = await session.generate_message(
+            system=SYSTEM_PROMPT,
+            messages=[UserMessage(content=[TextContent(text=prompt)])],
+            max_output_tokens=256,
+            options=StreamOptions(reasoning=ReasoningControl(mode="off")),
+        )
+    except OneShotProviderError as exc:
+        if exc.response.status_code == 429:
+            ...  # back off and retry later
+        raise
+```
+
+A provider error raises `OneShotProviderError`. It is a subclass of
+`RuntimeError`, so existing `except RuntimeError` handlers keep working, and
+`exc.response` holds the provider's `AssistantMessage` with `status_code`,
+`retry_after`, and `error_type`. Either way, the prompt and reply are recorded
+on the root span, so `cubeloop trace ls` shows them.
+
 The span tree is flat (no `cubeloop.turn` wrapper — there is no loop):
 
 ```

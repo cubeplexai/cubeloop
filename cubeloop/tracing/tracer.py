@@ -31,15 +31,34 @@ from cubeloop.tracing.schema import SCHEMA_URL, SCOPE_NAME
 
 if TYPE_CHECKING:
     from cubeloop.agent.agent import Agent
-    from cubeloop.providers.base import BoundModel, Message
+    from cubeloop.providers.base import (
+        AssistantMessage,
+        BoundModel,
+        Message,
+        StreamOptions,
+    )
+
+
+class OneShotProviderError(RuntimeError):
+    """The provider answered a one-shot call with an error instead of text.
+
+    Subclasses :class:`RuntimeError`, so callers that caught the old error keep
+    working. ``response`` is the provider's :class:`AssistantMessage`, which
+    carries ``status_code`` / ``retry_after`` / ``error_type`` so a caller can
+    tell a rate limit from other failures without parsing the message.
+    """
+
+    def __init__(self, message: str, *, response: "AssistantMessage") -> None:
+        super().__init__(message)
+        self.response = response
 
 
 class _OneShotSession:
     """Returned by :meth:`Tracer.oneshot` to issue a single traced LLM call.
 
     The session's provider listeners are live for the lifetime of the
-    ``async with tracer.oneshot(...)`` block.  Call :meth:`generate` once
-    inside that block to run the LLM and get the response text.
+    ``async with tracer.oneshot(...)`` block.  Call :meth:`generate` (text) or
+    :meth:`generate_message` (full response) once inside that block.
     """
 
     def __init__(
@@ -56,20 +75,43 @@ class _OneShotSession:
         system: str,
         messages: "list[Message]",
         max_output_tokens: int,
+        options: "StreamOptions | None" = None,
     ) -> str:
         """Run one non-tool-using completion and return the full text.
 
         The provider listeners wired by :meth:`Tracer.oneshot` will record
-        a ``chat`` child span covering this call automatically.
+        a ``chat`` child span covering this call automatically. See
+        :meth:`generate_message` for ``options`` and error behaviour.
+        """
+        response = await self.generate_message(
+            system=system,
+            messages=messages,
+            max_output_tokens=max_output_tokens,
+            options=options,
+        )
+        return _response_text(response)
+
+    async def generate_message(
+        self,
+        *,
+        system: str,
+        messages: "list[Message]",
+        max_output_tokens: int,
+        options: "StreamOptions | None" = None,
+    ) -> "AssistantMessage":
+        """Run one non-tool-using completion and return the provider response.
+
+        Use this instead of :meth:`generate` when the caller needs ``usage``,
+        the model that answered, or other response metadata.
+
+        ``options`` is forwarded to the provider (e.g. to turn reasoning off).
+        If it has no ``signal``, one is added so a cancelled consumer still
+        tears the producer down. A provider error raises
+        :class:`OneShotProviderError` with the response attached.
         """
         import asyncio as _asyncio
 
-        from cubeloop.providers.base import (
-            StreamOptions as _StreamOptions,
-        )
-        from cubeloop.providers.base import (
-            TextContent as _TextContent,
-        )
+        from cubeloop.providers.base import StreamOptions as _StreamOptions
 
         # Seed transcript so record_content captures input messages on the
         # chat span, and stash system/input on the run so the oneshot
@@ -83,13 +125,18 @@ class _OneShotSession:
         # consumer (e.g. asyncio.wait_for timeout) tears down the
         # producer task instead of leaking it past the oneshot context.
         # Mirrors the agent loop's ``StreamOptions(signal=...)`` use.
-        abort_signal = _asyncio.Event()
+        if options is None:
+            options = _StreamOptions(signal=_asyncio.Event())
+        elif options.signal is None:
+            options = options.model_copy(update={"signal": _asyncio.Event()})
+        abort_signal = options.signal
+        assert abort_signal is not None
 
         try:
             response = await self._model.generate(
                 messages=messages,
                 system_prompt=system,
-                options=_StreamOptions(signal=abort_signal),
+                options=options,
                 max_output_tokens=max_output_tokens,
             )
         except BaseException:
@@ -99,17 +146,21 @@ class _OneShotSession:
             raise
 
         if response.error_message is not None:
-            raise RuntimeError(response.error_message)
+            raise OneShotProviderError(response.error_message, response=response)
 
-        parts = [
-            block.text for block in response.content if isinstance(block, _TextContent)
-        ]
-        text = "".join(parts)
         # Stash output as a single assistant message so the oneshot finally
         # block can stamp gen_ai.output.messages on the root span.
-        if text:
+        if _response_text(response):
             self._run.output_messages = [response]
-        return text
+        return response
+
+
+def _response_text(response: "AssistantMessage") -> str:
+    from cubeloop.providers.base import TextContent as _TextContent
+
+    return "".join(
+        block.text for block in response.content if isinstance(block, _TextContent)
+    )
 
 
 class Tracer:
