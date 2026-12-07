@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`_OneShotSession.generate_message()` and `options=` for `Tracer.oneshot()`.**
+  `generate_message()` returns the provider's `AssistantMessage` (usage, the
+  model that answered) instead of just the text. It still records the prompt
+  and reply on the root `invoke_agent` span. `generate()` and
+  `generate_message()` both accept `options: StreamOptions`, which is passed to
+  the provider (e.g. `ReasoningControl(mode="off")`). If the options have no
+  `signal`, one is added, so cancellation still stops the provider stream.
+  Callers that needed either of these used to bypass the traced call and lose
+  root-span content.
+
+### Changed
+
+- **One-shot provider errors raise `OneShotProviderError`.** It subclasses
+  `RuntimeError`, so existing handlers still catch it, and `.response` holds the
+  provider's `AssistantMessage` (`status_code`, `retry_after`, `error_type`).
+  The root span's `error.type` is now `OneShotProviderError` instead of
+  `RuntimeError`.
+
 ## [0.16.4] - 2026-12-03
 
 ### Fixed

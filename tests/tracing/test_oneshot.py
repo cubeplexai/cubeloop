@@ -289,7 +289,7 @@ async def test_oneshot_generate_error_event_raises_and_marks_root() -> None:
     assert root.status.status_code == StatusCode.ERROR
     assert root.status.description == "oneshot error"
     attrs = dict(root.attributes or {})
-    assert attrs.get("error.type") == "RuntimeError"
+    assert attrs.get("error.type") == "OneShotProviderError"
     assert secret not in repr(attrs)
     for event in root.events:
         assert secret not in repr(dict(event.attributes or {}))
@@ -763,3 +763,96 @@ class _GenerateOnlyProvider(FauxProvider):
     ) -> MessageStream:
         del model, messages, system_prompt, tools, tool_choice, options
         raise AssertionError("Tracer.oneshot must call provider.generate()")
+
+
+@pytest.mark.asyncio
+async def test_oneshot_generate_message_returns_response_and_records_content() -> None:
+    """generate_message() hands back the full AssistantMessage (usage, model
+    that answered) and still stamps prompt/reply onto the root span."""
+    provider = FauxProvider(provider_id="faux")
+    provider.append_responses([faux_assistant_message("answer")])
+    tracer, exporter = _make_tracer(record_content=True)
+
+    async with tracer.oneshot(model=provider.model(MODEL.id)) as session:
+        response = await session.generate_message(
+            system="be helpful",
+            messages=[UserMessage(content=[TextContent(text="question")])],
+            max_output_tokens=50,
+        )
+
+    await tracer.force_flush()
+    await tracer.shutdown()
+
+    assert isinstance(response, AssistantMessage)
+    assert response.usage is not None
+    assert [b.text for b in response.content if isinstance(b, TextContent)] == [
+        "answer"
+    ]
+    root = next(s for s in exporter.spans if s.name == "invoke_agent")
+    root_attrs = dict(root.attributes or {})
+    assert "be helpful" in root_attrs["gen_ai.system_instructions"]
+    assert "question" in root_attrs["gen_ai.input.messages"]
+    assert "answer" in root_attrs["gen_ai.output.messages"]
+
+
+@pytest.mark.asyncio
+async def test_oneshot_forwards_caller_options_and_adds_a_signal() -> None:
+    """Caller options (e.g. reasoning off) reach the provider. A signal is
+    still supplied so cancellation tears the producer down."""
+    provider = _GenerateOnlyProvider()
+    tracer, _ = _make_tracer()
+
+    async with tracer.oneshot(model=provider.model(MODEL.id)) as session:
+        await session.generate(
+            system="sys",
+            messages=[UserMessage(content=[TextContent(text="q")])],
+            max_output_tokens=10,
+            options=StreamOptions(reasoning=ReasoningControl(mode="off")),
+        )
+
+    await tracer.shutdown()
+
+    assert provider.seen_options is not None
+    assert provider.seen_options.reasoning.mode == "off"
+    assert provider.seen_options.signal is not None
+
+
+@pytest.mark.asyncio
+async def test_oneshot_provider_error_keeps_the_response() -> None:
+    """A provider error raises OneShotProviderError (still a RuntimeError)
+    carrying the response, so a caller can tell a 429 from other failures."""
+    from unittest.mock import AsyncMock, patch
+
+    from opentelemetry.trace import StatusCode
+
+    from cubeloop.tracing import OneShotProviderError
+
+    provider = FauxProvider(provider_id="faux")
+    tracer, exporter = _make_tracer()
+
+    error_stream = MessageStream()
+    error_stream.push(StreamEvent(type="error", error_message="rate limited"))
+    error_stream.set_result(
+        AssistantMessage(
+            content=[],
+            stop_reason="error",
+            error_message="rate limited",
+            status_code=429,
+        )
+    )
+    with patch.object(provider, "stream", new=AsyncMock(return_value=error_stream)):
+        with pytest.raises(OneShotProviderError) as raised:
+            async with tracer.oneshot(model=provider.model(MODEL.id)) as session:
+                await session.generate_message(
+                    system="sys",
+                    messages=[UserMessage(content=[TextContent(text="q")])],
+                    max_output_tokens=10,
+                )
+
+    await tracer.force_flush()
+    await tracer.shutdown()
+
+    assert isinstance(raised.value, RuntimeError)
+    assert raised.value.response.status_code == 429
+    root = next(s for s in exporter.spans if s.name == "invoke_agent")
+    assert root.status.status_code == StatusCode.ERROR

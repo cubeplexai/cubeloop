@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 __all__ = [
     "JsonlSpanExporter",
     "Meter",
+    "OneShotProviderError",
     "SCHEMA_URL",
     "Tracer",
     "trace",
@@ -31,13 +32,14 @@ if TYPE_CHECKING:  # pragma: no cover
     from cubeloop.tracing.exporters import JsonlSpanExporter
     from cubeloop.tracing.meter import Meter
     from cubeloop.tracing.schema import SCHEMA_URL
-    from cubeloop.tracing.tracer import Tracer, trace
+    from cubeloop.tracing.tracer import OneShotProviderError, Tracer, trace
 
 _LAZY = {
     "tracing_context": ("cubeloop.tracing.context", "tracing_context"),
     "JsonlSpanExporter": ("cubeloop.tracing.exporters", "JsonlSpanExporter"),
     "Meter": ("cubeloop.tracing.meter", "Meter"),
     "SCHEMA_URL": ("cubeloop.tracing.schema", "SCHEMA_URL"),
+    "OneShotProviderError": ("cubeloop.tracing.tracer", "OneShotProviderError"),
     "Tracer": ("cubeloop.tracing.tracer", "Tracer"),
     "trace": ("cubeloop.tracing.tracer", "trace"),
 }
