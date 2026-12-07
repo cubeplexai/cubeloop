@@ -48,7 +48,7 @@ class OneShotProviderError(RuntimeError):
     tell a rate limit from other failures without parsing the message.
     """
 
-    def __init__(self, message: str, *, response: "AssistantMessage") -> None:
+    def __init__(self, message: str, *, response: AssistantMessage) -> None:
         super().__init__(message)
         self.response = response
 
@@ -63,7 +63,7 @@ class _OneShotSession:
 
     def __init__(
         self,
-        model: "BoundModel",
+        model: BoundModel,
         run: Any,
     ) -> None:
         self._model = model
@@ -73,9 +73,9 @@ class _OneShotSession:
         self,
         *,
         system: str,
-        messages: "list[Message]",
+        messages: list[Message],
         max_output_tokens: int,
-        options: "StreamOptions | None" = None,
+        options: StreamOptions | None = None,
     ) -> str:
         """Run one non-tool-using completion and return the full text.
 
@@ -95,10 +95,10 @@ class _OneShotSession:
         self,
         *,
         system: str,
-        messages: "list[Message]",
+        messages: list[Message],
         max_output_tokens: int,
-        options: "StreamOptions | None" = None,
-    ) -> "AssistantMessage":
+        options: StreamOptions | None = None,
+    ) -> AssistantMessage:
         """Run one non-tool-using completion and return the provider response.
 
         Use this instead of :meth:`generate` when the caller needs ``usage``,
@@ -155,7 +155,7 @@ class _OneShotSession:
         return response
 
 
-def _response_text(response: "AssistantMessage") -> str:
+def _response_text(response: AssistantMessage) -> str:
     from cubeloop.providers.base import TextContent as _TextContent
 
     return "".join(
