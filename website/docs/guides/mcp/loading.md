@@ -100,6 +100,32 @@ the SDK stamps the required routing headers (`MCP-Protocol-Version`,
 See [MCP Auth](./auth) for the auth patterns you'll likely need with
 HTTP servers.
 
+### Example: Floo
+
+[Floo](https://getfloo.com/docs/guides/mcp) lets your agent build and run
+production web apps: hosting, Postgres, auth, scheduled jobs, and storage,
+managed through its remote MCP server. It speaks Streamable HTTP and takes
+your Floo API key in the `Authorization` header:
+
+```python
+import os
+from cubeloop import Agent
+from cubeloop.mcp import load_mcp_tools_http
+
+discovery = await load_mcp_tools_http(
+    server_url="https://api.getfloo.com/mcp",
+    headers={"Authorization": f"Bearer {os.environ['FLOO_KEY']}"},
+    transport="streamable_http",
+    timeout=30.0,
+)
+
+agent = Agent(model=model, tools=discovery.tools)
+await agent.prompt("List my Floo apps and summarize what is running.")
+```
+
+A runnable version lives in
+[`examples/floo_mcp.py`](https://github.com/cubeplexai/cubeloop/blob/main/examples/floo_mcp.py).
+
 ## Cached descriptors
 
 Hosts that persist `tools/list` (so a later send does not rediscover)
