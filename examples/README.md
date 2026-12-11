@@ -39,6 +39,7 @@ when both are set.
 | [`sandbox_confirm.py`](sandbox_confirm.py) | `ApprovalPolicyMiddleware` — auto-allow, deny, or confirm tool calls | — |
 | [`resumable_tasks.py`](resumable_tasks.py) | Crash-resilient tasks with idempotent tools and checkpointing | `cubeloop[sqlite]` |
 | [`postgres_fastapi.py`](postgres_fastapi.py) | Production HTTP service: FastAPI + SSE streaming + Postgres | `cubeloop[postgres]` `fastapi` `uvicorn[standard]` `sse-starlette` |
+| [`floo_mcp.py`](floo_mcp.py) | Remote MCP tools from Floo (build and run production web apps) over Streamable HTTP | `cubeloop[mcp]` |
 
 ### weather_agent.py
 
@@ -112,6 +113,18 @@ curl -N -X POST http://localhost:8000/chat/conv1/messages \
   -H "content-type: application/json" \
   -d '{"text":"hi"}'
 ```
+
+### floo_mcp.py
+
+```bash
+export FLOO_KEY=...   # your Floo API key
+uv run --extra mcp python examples/floo_mcp.py
+uv run --extra mcp python examples/floo_mcp.py "List my Floo apps."
+```
+
+Loads Floo's remote MCP tools from `https://api.getfloo.com/mcp` with
+`load_mcp_tools_http(..., transport="streamable_http")` and a
+`Authorization` header carrying your `FLOO_KEY`.
 
 ## Checkpointing (service integration)
 
