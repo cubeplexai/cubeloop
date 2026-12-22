@@ -11,6 +11,7 @@ from cubeloop.middleware.compaction.summarizer import (
 from cubeloop.providers.base import (
     AssistantMessage,
     BoundModel,
+    ImageContent,
     Message,
     Model,
     ReasoningControl,
@@ -222,6 +223,17 @@ def test_tool_call_empty_arguments() -> None:
     msg = AssistantMessage(content=[ToolCall(id="c1", name="ping", arguments={})])
     formatted = _format_message_for_summary(msg)
     assert "[tool_call:ping]" in formatted
+
+
+def test_format_message_for_summary_renders_image_placeholder() -> None:
+    msg = UserMessage(
+        content=[
+            TextContent(text="see attached"),
+            ImageContent(source="base64", media_type="image/png"),
+        ]
+    )
+    formatted = _format_message_for_summary(msg)
+    assert formatted == "[user] see attached [image]"
 
 
 # --- dynamic summary budget ---

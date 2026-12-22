@@ -8,6 +8,7 @@ from cubeloop.middleware.compaction.tokens import approx_tokens
 from cubeloop.providers.base import (
     AssistantMessage,
     BoundModel,
+    ImageContent,
     Message,
     ReasoningControl,
     StreamOptions,
@@ -139,6 +140,8 @@ def _format_message_for_summary(message: Message) -> str:
     for block in getattr(message, "content", []):
         if isinstance(block, TextContent):
             parts.append(block.text)
+        elif isinstance(block, ImageContent):
+            parts.append("[image]")
         elif isinstance(block, ToolCall):
             parts.append(
                 f"[tool_call:{block.name}]{_format_arguments(block.arguments)}"

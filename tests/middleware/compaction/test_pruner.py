@@ -3,6 +3,7 @@ from __future__ import annotations
 from cubeloop.middleware.compaction.pruner import prune_tool_results
 from cubeloop.providers.base import (
     AssistantMessage,
+    ImageContent,
     TextContent,
     ToolCall,
     ToolResultMessage,
@@ -199,3 +200,66 @@ def test_compressor_short_message_still_checked() -> None:
 
     pruned, preserved = prune_tool_results(msgs, tail_start=3, compressor=compressor)
     assert preserved == {2: "preserved short"}
+
+
+# --- image-bearing tool results ---
+
+
+def _image(media_type: str = "image/jpeg") -> ImageContent:
+    return ImageContent(source="base64data", media_type=media_type)
+
+
+def test_short_text_with_images_outside_tail_is_pruned() -> None:
+    msgs = [
+        _user(),
+        _assistant_with_call("view_images", "c1"),
+        ToolResultMessage(
+            tool_call_id="c1",
+            tool_name="view_images",
+            content=[
+                TextContent(text="Loaded 2 image(s):"),
+                _image(),
+                _image(),
+            ],
+        ),
+        _user(),
+    ]
+    pruned, preserved = prune_tool_results(msgs, tail_start=3)
+    assert preserved == {}
+    assert len(pruned[2].content) == 1
+    assert isinstance(pruned[2].content[0], TextContent)
+    assert pruned[2].content[0].text == "[view_images] 18 chars, 2 images"
+
+
+def test_image_only_result_outside_tail_is_pruned() -> None:
+    msgs = [
+        _user(),
+        _assistant_with_call("screenshot", "c1"),
+        ToolResultMessage(
+            tool_call_id="c1",
+            tool_name="screenshot",
+            content=[_image("image/png")],
+        ),
+        _user(),
+    ]
+    pruned, preserved = prune_tool_results(msgs, tail_start=3)
+    assert preserved == {}
+    assert len(pruned[2].content) == 1
+    assert isinstance(pruned[2].content[0], TextContent)
+    assert pruned[2].content[0].text == "[screenshot] 1 image"
+
+
+def test_images_inside_protected_tail_kept_intact() -> None:
+    img = _image()
+    msgs = [
+        _user(),
+        _assistant_with_call("view_images", "c1"),
+        ToolResultMessage(
+            tool_call_id="c1",
+            tool_name="view_images",
+            content=[TextContent(text="Loaded 1 image(s):"), img],
+        ),
+    ]
+    pruned, preserved = prune_tool_results(msgs, tail_start=1)
+    assert preserved == {}
+    assert pruned[2].content == [TextContent(text="Loaded 1 image(s):"), img]

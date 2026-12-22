@@ -2,7 +2,12 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from cubeloop.providers.base import Message, TextContent, ToolResultMessage
+from cubeloop.providers.base import (
+    ImageContent,
+    Message,
+    TextContent,
+    ToolResultMessage,
+)
 
 _PRUNE_KEEP_CHARS = 120
 
@@ -18,9 +23,10 @@ def prune_tool_results(
     """Replace old ToolResultMessage content with a compact one-liner.
 
     Messages at indices ``>= tail_start`` are the protected tail and are left
-    intact. Among ``messages[:tail_start]``, results whose text content is
-    already short (<= ``_PRUNE_KEEP_CHARS`` chars) are also kept as-is —
-    pruning them would not save tokens worth the loss of context.
+    intact. Among ``messages[:tail_start]``, results that contain no images and
+    whose text content is already short (<= ``_PRUNE_KEEP_CHARS`` chars) are
+    also kept as-is — pruning them would not save tokens worth the loss of
+    context.
 
     When *compressor* is provided it is called for each candidate message.
     Returning a ``str`` marks that tool result as **preserved** — the text
@@ -54,11 +60,12 @@ def prune_tool_results(
                 continue
 
         text = _extract_text(msg)
-        if len(text) <= _PRUNE_KEEP_CHARS:
+        image_count = _count_images(msg)
+        if image_count == 0 and len(text) <= _PRUNE_KEEP_CHARS:
             result.append(msg)
             continue
 
-        summary = f"[{msg.tool_name}] {len(text)} chars"
+        summary = _format_pruned_summary(msg.tool_name, len(text), image_count)
         result.append(msg.model_copy(update={"content": [TextContent(text=summary)]}))
 
     return result, preserved
@@ -70,3 +77,16 @@ def _extract_text(msg: ToolResultMessage) -> str:
         if isinstance(block, TextContent):
             parts.append(block.text)
     return "\n".join(parts)
+
+
+def _count_images(msg: ToolResultMessage) -> int:
+    return sum(1 for block in msg.content if isinstance(block, ImageContent))
+
+
+def _format_pruned_summary(tool_name: str, text_len: int, image_count: int) -> str:
+    if image_count == 0:
+        return f"[{tool_name}] {text_len} chars"
+    image_label = "1 image" if image_count == 1 else f"{image_count} images"
+    if text_len == 0:
+        return f"[{tool_name}] {image_label}"
+    return f"[{tool_name}] {text_len} chars, {image_label}"
