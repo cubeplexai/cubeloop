@@ -4,6 +4,7 @@ import json
 
 from cubeloop.providers.base import (
     AssistantMessage,
+    ImageContent,
     Message,
     TextContent,
     ThinkingContent,
@@ -13,10 +14,14 @@ from cubeloop.providers.base import (
 )
 
 _CHARS_PER_TOKEN = 2.0
+# Conservative provider-agnostic token estimate per image block (matches
+# typical Anthropic/OpenAI high-detail image cost so tail budgeting and
+# trailing-turn deltas account for images rather than treating them as 0).
+_IMAGE_TOKENS = 1200
 
 
 def approx_tokens(messages: list[Message]) -> int:
-    """Conservative char-based token estimate for a message view.
+    """Conservative char-and-image token estimate for a message view.
 
     A *relative*-sizing helper: used for tail budgeting, pruning decisions, and
     the summary budget, where a consistent estimator bias cancels out. For the
@@ -28,15 +33,20 @@ def approx_tokens(messages: list[Message]) -> int:
         return 0
 
     total_chars = 0
+    image_count = 0
     for message in messages:
         if isinstance(message, UserMessage):
             for user_block in message.content:
                 if isinstance(user_block, TextContent):
                     total_chars += len(user_block.text)
+                elif isinstance(user_block, ImageContent):
+                    image_count += 1
         elif isinstance(message, AssistantMessage):
             for assistant_block in message.content:
                 if isinstance(assistant_block, TextContent):
                     total_chars += len(assistant_block.text)
+                elif isinstance(assistant_block, ImageContent):
+                    image_count += 1
                 elif isinstance(assistant_block, ThinkingContent):
                     # Thinking blocks are serialised back into the next request
                     # (extended thinking + tool use), so they count toward the
@@ -48,8 +58,10 @@ def approx_tokens(messages: list[Message]) -> int:
             for result_block in message.content:
                 if isinstance(result_block, TextContent):
                     total_chars += len(result_block.text)
+                elif isinstance(result_block, ImageContent):
+                    image_count += 1
 
-    return int(total_chars / _CHARS_PER_TOKEN)
+    return int(total_chars / _CHARS_PER_TOKEN) + image_count * _IMAGE_TOKENS
 
 
 def real_context_estimate(messages: list[Message]) -> int:

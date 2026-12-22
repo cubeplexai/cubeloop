@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 from cubeloop.middleware.compaction.tokens import (
+    _IMAGE_TOKENS,
     approx_tokens,
     real_context_estimate,
 )
 from cubeloop.providers.base import (
     AssistantMessage,
+    ImageContent,
     TextContent,
     ThinkingContent,
     ToolCall,
@@ -73,6 +75,36 @@ def test_tool_call_arguments_are_counted() -> None:
     ]
 
     assert approx_tokens(messages) > 0
+
+
+def test_image_content_is_counted_across_message_types() -> None:
+    img = ImageContent(source="abc", media_type="image/jpeg")
+    messages = [
+        UserMessage(content=[TextContent(text="x" * 200), img]),
+        AssistantMessage(content=[img]),
+        ToolResultMessage(
+            tool_call_id="c1",
+            tool_name="view_images",
+            content=[TextContent(text="Loaded 2 image(s):"), img, img],
+        ),
+    ]
+
+    expected_text_tokens = int((200 + len("Loaded 2 image(s):")) / 2.0)
+    assert approx_tokens(messages) == expected_text_tokens + 4 * _IMAGE_TOKENS
+
+
+def test_real_estimate_counts_trailing_tool_result_images() -> None:
+    img = ImageContent(source="abc", media_type="image/jpeg")
+    messages = [
+        AssistantMessage(content=[], usage=Usage(input_tokens=10_000)),
+        ToolResultMessage(
+            tool_call_id="c1",
+            tool_name="view_images",
+            content=[TextContent(text="ok"), img, img],
+        ),
+    ]
+
+    assert real_context_estimate(messages) == 10_000 + 1 + 2 * _IMAGE_TOKENS
 
 
 # --- real_context_estimate: trigger anchored to real provider usage ---

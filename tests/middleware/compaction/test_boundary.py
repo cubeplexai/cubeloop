@@ -6,6 +6,7 @@ from cubeloop.middleware.compaction.boundary import (
 )
 from cubeloop.providers.base import (
     AssistantMessage,
+    ImageContent,
     Message,
     TextContent,
     ToolCall,
@@ -248,3 +249,33 @@ def _is_self_contained(suffix: list[Message]) -> bool:
             if message.tool_call_id and message.tool_call_id not in available:
                 return False
     return True
+
+
+def test_tail_budget_evicts_older_image_tool_results() -> None:
+    """Image-heavy tool results with short captions must consume tail budget
+    so older view_images turns move into the compactable prefix."""
+    img = ImageContent(source="base64", media_type="image/jpeg")
+    messages: list[Message] = [_user("inspect screenshots")]
+    for i in range(6):
+        call_id = f"c{i}"
+        messages.append(
+            _assistant(
+                tool_calls=[ToolCall(id=call_id, name="view_images", arguments={})]
+            )
+        )
+        messages.append(
+            ToolResultMessage(
+                tool_call_id=call_id,
+                tool_name="view_images",
+                content=[TextContent(text=f"Loaded 2 image(s) #{i}"), img, img],
+            )
+        )
+
+    # Each view_images result carries 2 images (~2400 tokens), so an 8000-token
+    # tail budget keeps only the most recent ~3 turns rather than the entire history.
+    tail_start = tail_start_by_tokens(messages, budget=8_000)
+    boundary = safe_boundary(messages, tail_start=tail_start, min_compact=1)
+    assert tail_start > 1
+    assert boundary is not None
+    assert boundary > 1
+    assert _is_self_contained(messages[boundary:])
