@@ -272,10 +272,10 @@ def test_tail_budget_evicts_older_image_tool_results() -> None:
         )
 
     # Each view_images result carries 2 images (~2400 tokens), so an 8000-token
-    # tail budget keeps only the most recent ~3 turns rather than the entire history.
+    # tail budget keeps only the most recent 3 turns (indices 7..12) rather than
+    # the entire history.
     tail_start = tail_start_by_tokens(messages, budget=8_000)
     boundary = safe_boundary(messages, tail_start=tail_start, min_compact=1)
-    assert tail_start > 1
-    assert boundary is not None
-    assert boundary > 1
+    assert tail_start == 7
+    assert boundary == 7
     assert _is_self_contained(messages[boundary:])

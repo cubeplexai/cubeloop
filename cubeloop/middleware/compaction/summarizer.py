@@ -30,9 +30,10 @@ def _dynamic_summary_budget(messages: list[Message]) -> int:
 
     Floor is ``_SUMMARY_MIN = 1024`` — the previous fixed default. No
     conversation ever gets a smaller budget than today; only larger ones
-    get more headroom.
+    get more headroom. Images are excluded because ``_format_transcript``
+    renders them as ``[image]`` placeholders rather than sending image blocks.
     """
-    content_tokens = approx_tokens(messages)
+    content_tokens = approx_tokens(messages, include_images=False)
     scaled = int(content_tokens * _SUMMARY_RATIO)
     return max(_SUMMARY_MIN, min(scaled, _SUMMARY_MAX))
 

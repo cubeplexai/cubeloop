@@ -81,6 +81,8 @@ def test_image_content_is_counted_across_message_types() -> None:
     img = ImageContent(source="abc", media_type="image/jpeg")
     messages = [
         UserMessage(content=[TextContent(text="x" * 200), img]),
+        # Providers do not replay ImageContent from AssistantMessage, so it is
+        # not counted there.
         AssistantMessage(content=[img]),
         ToolResultMessage(
             tool_call_id="c1",
@@ -90,7 +92,8 @@ def test_image_content_is_counted_across_message_types() -> None:
     ]
 
     expected_text_tokens = int((200 + len("Loaded 2 image(s):")) / 2.0)
-    assert approx_tokens(messages) == expected_text_tokens + 4 * _IMAGE_TOKENS
+    assert approx_tokens(messages) == expected_text_tokens + 3 * _IMAGE_TOKENS
+    assert approx_tokens(messages, include_images=False) == expected_text_tokens
 
 
 def test_real_estimate_counts_trailing_tool_result_images() -> None:

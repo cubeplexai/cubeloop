@@ -228,7 +228,26 @@ def test_short_text_with_images_outside_tail_is_pruned() -> None:
     assert preserved == {}
     assert len(pruned[2].content) == 1
     assert isinstance(pruned[2].content[0], TextContent)
-    assert pruned[2].content[0].text == "[view_images] 18 chars, 2 images"
+    assert pruned[2].content[0].text == "Loaded 2 image(s):\n[2 images omitted]"
+
+
+def test_long_text_with_images_outside_tail_is_pruned() -> None:
+    big = "x" * 500
+    msgs = [
+        _user(),
+        _assistant_with_call("view_images", "c1"),
+        ToolResultMessage(
+            tool_call_id="c1",
+            tool_name="view_images",
+            content=[TextContent(text=big), _image(), _image()],
+        ),
+        _user(),
+    ]
+    pruned, preserved = prune_tool_results(msgs, tail_start=3)
+    assert preserved == {}
+    assert len(pruned[2].content) == 1
+    assert isinstance(pruned[2].content[0], TextContent)
+    assert pruned[2].content[0].text == "[view_images] 500 chars, 2 images"
 
 
 def test_image_only_result_outside_tail_is_pruned() -> None:
@@ -238,7 +257,7 @@ def test_image_only_result_outside_tail_is_pruned() -> None:
         ToolResultMessage(
             tool_call_id="c1",
             tool_name="screenshot",
-            content=[_image("image/png")],
+            content=[TextContent(text=""), TextContent(text=""), _image("image/png")],
         ),
         _user(),
     ]
@@ -247,6 +266,37 @@ def test_image_only_result_outside_tail_is_pruned() -> None:
     assert len(pruned[2].content) == 1
     assert isinstance(pruned[2].content[0], TextContent)
     assert pruned[2].content[0].text == "[screenshot] 1 image"
+
+
+def test_compressor_runs_on_image_bearing_tool_results() -> None:
+    msgs = [
+        _user(),
+        _assistant_with_call("generate_image", "c1"),
+        ToolResultMessage(
+            tool_call_id="c1",
+            tool_name="generate_image",
+            content=[TextContent(text="saved /out.png"), _image()],
+        ),
+        _assistant_with_call("view_images", "c2"),
+        ToolResultMessage(
+            tool_call_id="c2",
+            tool_name="view_images",
+            content=[TextContent(text="Loaded 1 image(s):"), _image()],
+        ),
+        _user(),
+    ]
+
+    def compressor(msg: ToolResultMessage) -> str | None:
+        if msg.tool_name == "generate_image":
+            return "artifact: /out.png"
+        return None
+
+    pruned, preserved = prune_tool_results(msgs, tail_start=5, compressor=compressor)
+    assert preserved == {2: "artifact: /out.png"}
+    assert pruned[2].content == [TextContent(text="[generate_image] preserved")]
+    assert pruned[4].content == [
+        TextContent(text="Loaded 1 image(s):\n[1 image omitted]")
+    ]
 
 
 def test_images_inside_protected_tail_kept_intact() -> None:

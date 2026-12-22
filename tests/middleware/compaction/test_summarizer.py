@@ -262,6 +262,16 @@ def test_dynamic_budget_empty_input_floor() -> None:
     assert _dynamic_summary_budget([]) == 1024
 
 
+def test_dynamic_budget_ignores_image_blocks() -> None:
+    from cubeloop.middleware.compaction.summarizer import _dynamic_summary_budget
+
+    img = ImageContent(source="base64", media_type="image/jpeg")
+    image_heavy = [
+        UserMessage(content=[TextContent(text="look"), img]) for _ in range(30)
+    ]
+    assert _dynamic_summary_budget(image_heavy) == 1024
+
+
 def test_dynamic_budget_ceiling() -> None:
     from cubeloop.middleware.compaction.summarizer import _dynamic_summary_budget
 
