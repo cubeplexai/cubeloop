@@ -1656,3 +1656,62 @@ async def test_dropping_compaction_state_is_logged(caplog: Any) -> None:
     assert any(
         "dropping compaction state" in record.getMessage() for record in caplog.records
     )
+
+
+async def test_compaction_evicts_older_image_turns_and_preserves_state_on_replay() -> (
+    None
+):
+    """Multi-turn image tool results trigger compaction, evict older images
+    instead of keeping all of them in the protected tail, keep original
+    messages unmutated, and match message_refs on the following turn."""
+    from cubeloop.providers.base import ImageContent, ToolCall
+
+    provider = _FakeSummaryProvider(reply="summary of earlier screenshots")
+    middleware = _make_middleware(
+        provider,
+        max_tokens_before=10_000,
+        keep_tail_tokens=4_000,
+    )
+    img = ImageContent(source="base64data", media_type="image/jpeg")
+    messages: list[Message] = [_user("inspect screenshots")]
+    for i in range(5):
+        call_id = f"img-{i}"
+        messages.append(
+            AssistantMessage(
+                content=[ToolCall(id=call_id, name="view_images", arguments={"i": i})],
+                usage=Usage(input_tokens=2_000 * (i + 1)),
+            )
+        )
+        messages.append(
+            ToolResultMessage(
+                tool_call_id=call_id,
+                tool_name="view_images",
+                content=[TextContent(text=f"Loaded 2 image(s) #{i}"), img, img],
+            )
+        )
+
+    ctx = AgentContext(system_prompt="", messages=messages, extra={})
+    result = await middleware.transform_context(messages, ctx=ctx)
+
+    # Compaction ran, evicted older image turns, and kept only the tail within budget.
+    assert len(provider.calls) == 1
+    boundary = ctx.extra["compaction_until_msg_index"]
+    assert boundary > 1
+    assert result[0].metadata.get("synthetic_source") == "compaction_summary"
+    remaining_images = sum(
+        1
+        for msg in result
+        if isinstance(msg, ToolResultMessage)
+        for block in msg.content
+        if isinstance(block, ImageContent)
+    )
+    assert remaining_images == 2
+    # Original messages were not mutated by pruning.
+    assert any(isinstance(block, ImageContent) for block in messages[2].content)
+
+    # Next turn replays with the stored compaction state intact (message_refs match).
+    next_messages = [*messages, _assistant("looks good")]
+    result_turn_2 = await middleware.transform_context(next_messages, ctx=ctx)
+    assert len(provider.calls) == 1
+    assert ctx.extra["compaction_until_msg_index"] == boundary
+    assert result_turn_2[0].metadata.get("synthetic_source") == "compaction_summary"

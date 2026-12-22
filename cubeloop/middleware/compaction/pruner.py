@@ -65,7 +65,7 @@ def prune_tool_results(
             result.append(msg)
             continue
 
-        summary = _format_pruned_summary(msg.tool_name, len(text), image_count)
+        summary = _format_pruned_summary(msg.tool_name, text, image_count)
         result.append(msg.model_copy(update={"content": [TextContent(text=summary)]}))
 
     return result, preserved
@@ -74,7 +74,7 @@ def prune_tool_results(
 def _extract_text(msg: ToolResultMessage) -> str:
     parts: list[str] = []
     for block in msg.content:
-        if isinstance(block, TextContent):
+        if isinstance(block, TextContent) and block.text:
             parts.append(block.text)
     return "\n".join(parts)
 
@@ -83,10 +83,13 @@ def _count_images(msg: ToolResultMessage) -> int:
     return sum(1 for block in msg.content if isinstance(block, ImageContent))
 
 
-def _format_pruned_summary(tool_name: str, text_len: int, image_count: int) -> str:
+def _format_pruned_summary(tool_name: str, text: str, image_count: int) -> str:
+    text_len = len(text)
     if image_count == 0:
         return f"[{tool_name}] {text_len} chars"
     image_label = "1 image" if image_count == 1 else f"{image_count} images"
     if text_len == 0:
         return f"[{tool_name}] {image_label}"
+    if text_len <= _PRUNE_KEEP_CHARS:
+        return f"{text}\n[{image_label} omitted]"
     return f"[{tool_name}] {text_len} chars, {image_label}"
