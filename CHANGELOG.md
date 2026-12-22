@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.16.6] - 2026-12-22
+
+### Fixed
+
+- **Compaction now accounts for `ImageContent` in token estimates and tool-result pruning (`#268`).**
+  `approx_tokens()` counts `ImageContent` blocks on `UserMessage` and
+  `ToolResultMessage` (at 1,200 tokens per image) so `tail_start_by_tokens()`,
+  trailing deltas in `real_context_estimate()`, and anti-thrashing savings
+  properly account for image-heavy turns instead of leaving older image tool
+  results in the protected tail. `_dynamic_summary_budget()` passes
+  `include_images=False` so text-only summarizer transcripts are not
+  over-budgeted. `prune_tool_results()` now prunes old image-bearing
+  `ToolResultMessage`s even when their accompanying text is short (preserving
+  short captions alongside `[N image(s) omitted]`), and
+  `_format_message_for_summary()` renders `ImageContent` blocks as `[image]`.
+
 ## [0.16.5] - 2026-12-07
 
 ### Added
@@ -1042,7 +1058,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **[0.2.0]** - 2026-05-10 — see the [release notes](https://github.com/cubeplexai/cubepi/releases/tag/v0.2.0).
 - **[0.1.0]** - 2026-05-09 — initial release. See the [release notes](https://github.com/cubeplexai/cubepi/releases/tag/v0.1.0).
 
-[Unreleased]: https://github.com/cubeplexai/cubeloop/compare/v0.16.5...HEAD
+[Unreleased]: https://github.com/cubeplexai/cubeloop/compare/v0.16.6...HEAD
+[0.16.6]: https://github.com/cubeplexai/cubeloop/compare/v0.16.5...v0.16.6
 [0.16.5]: https://github.com/cubeplexai/cubeloop/compare/v0.16.4...v0.16.5
 [0.16.4]: https://github.com/cubeplexai/cubeloop/compare/v0.16.3...v0.16.4
 [0.16.3]: https://github.com/cubeplexai/cubeloop/compare/v0.16.2...v0.16.3
