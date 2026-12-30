@@ -6,6 +6,7 @@ import time
 from typing import Any
 
 from cubeloop.errors import EmptyCompletion
+from cubeloop.providers._openai_usage import OpenAIUsage
 from cubeloop.providers.base import (
     AssistantMessage,
     BaseProvider,
@@ -110,6 +111,7 @@ class OpenAIResponsesProvider(BaseProvider):
         options: StreamOptions | None = None,
     ) -> MessageStream:
         opts = options or StreamOptions()
+        evidence = OpenAIUsage(opts)
         ms = MessageStream()
 
         api_input = self._build_input(messages)
@@ -134,6 +136,7 @@ class OpenAIResponsesProvider(BaseProvider):
         async def _produce() -> None:
             body: dict | None = None
             exc: BaseException | None = None
+            http_response = None
             try:
                 nonlocal kwargs
                 kwargs = await invoke_on_payload(opts.on_payload, kwargs, model)
@@ -205,9 +208,12 @@ class OpenAIResponsesProvider(BaseProvider):
                 active_tool_item_id: str | None = None
 
                 async for event in response:
+                    evidence.responses(event)
+                    partial.usage = evidence.normal
                     if opts.signal and opts.signal.is_set():
                         aborted = partial.model_copy(
                             update={
+                                "usage": evidence.on_failure(),
                                 "stop_reason": "aborted",
                                 "error_message": "Request was aborted",
                             }
@@ -498,25 +504,12 @@ class OpenAIResponsesProvider(BaseProvider):
                     elif etype == "response.completed":
                         resp = event.response
                         body = self._assemble_response(resp)
-                        usage = Usage()
-                        if resp and resp.usage:
-                            cached = 0
-                            if hasattr(resp.usage, "input_tokens_details"):
-                                details = resp.usage.input_tokens_details
-                                if details and hasattr(details, "cached_tokens"):
-                                    cached = details.cached_tokens or 0
-                            usage = Usage(
-                                input_tokens=(resp.usage.input_tokens or 0) - cached,
-                                output_tokens=resp.usage.output_tokens or 0,
-                                cache_read_tokens=cached,
-                            )
-
                         stop_reason = self._map_stop_reason(
                             resp.status if resp else None, partial
                         )
                         partial = partial.model_copy(
                             update={
-                                "usage": usage,
+                                "usage": evidence.normal,
                                 "stop_reason": stop_reason,
                                 "response_id": getattr(resp, "id", None)
                                 if resp
@@ -573,6 +566,10 @@ class OpenAIResponsesProvider(BaseProvider):
 
             except BaseException as e:
                 exc = e
+                if ms.close_on_cancel and isinstance(e, asyncio.CancelledError):
+                    # The owned stream wakes the consumer directly. Do not
+                    # accidentally enter a retry or block on an error listener.
+                    raise
                 # Classify SDK stream-level errors that the narrow create()
                 # try/except didn't catch — async-for-event iteration errors
                 # arrive here raw.
@@ -595,7 +592,7 @@ class OpenAIResponsesProvider(BaseProvider):
                     retry_after=ev.retry_after,
                     tokens_in=ev.tokens_in,
                     context_window=ev.context_window,
-                    usage=Usage(),
+                    usage=evidence.on_failure(),
                     timestamp=time.time(),
                     provider_id=ev.provider_id or model.provider_id,
                     model_id=ev.model_id or model.id,
@@ -605,9 +602,15 @@ class OpenAIResponsesProvider(BaseProvider):
                 if not isinstance(e, Exception):
                     raise
             finally:
-                await _fire_response_listeners(
-                    self._response_listeners, body, model, exc
-                )
+                try:
+                    # A suspended response or chunk listener may exit outside
+                    # the SDK iterator. Only release this request's response.
+                    if ms.close_on_cancel and http_response is not None:
+                        await http_response.aclose()
+                finally:
+                    await _fire_response_listeners(
+                        self._response_listeners, body, model, exc
+                    )
 
         ms.attach_task(asyncio.create_task(_produce()))
         return ms

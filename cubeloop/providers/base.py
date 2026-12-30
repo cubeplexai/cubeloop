@@ -349,6 +349,10 @@ def format_provider_error(
 
 
 class MessageStream:
+    # Single-owner streams can opt in. Shared consumers retain the original
+    # shielded result semantics and never take ownership of producer cleanup.
+    close_on_cancel = False
+
     def __init__(self) -> None:
         self._queue: asyncio.Queue[StreamEvent | None] = asyncio.Queue()
         self._result_future: asyncio.Future[AssistantMessage] = (
@@ -357,12 +361,66 @@ class MessageStream:
         self._producer_task: asyncio.Task | None = None
         self._ended: bool = False
 
+    def own_producer(
+        self, signal: asyncio.Event | None, *, upstream: MessageStream | None = None
+    ) -> None:
+        """Close this request on cancellation, leaving the provider pool open."""
+        task = self._producer_task
+        if task is None or self.close_on_cancel:
+            raise RuntimeError("Expected a new stream with an attached producer")
+        self.close_on_cancel = True
+        self._signal = signal
+        self._upstream = upstream
+        self._closing: asyncio.Task[None] | None = None
+        self._watcher: asyncio.Task[None] | None = None
+        if signal is not None and upstream is None:
+            # SDK iteration can be blocked before headers or between packets.
+            # Never wait for a delta to deliver cancellation to the producer.
+            async def watch(stop: asyncio.Event) -> None:
+                await stop.wait()
+                if not task.done() and not task.cancelling():
+                    task.cancel()
+
+            self._watcher = asyncio.create_task(watch(signal))
+
+    async def aclose(self) -> None:
+        if not self.close_on_cancel:
+            return
+        if self._closing is None:
+            self._closing = asyncio.create_task(self._close_owned())
+        await asyncio.shield(self._closing)
+
+    async def _close_owned(self) -> None:
+        task = self._producer_task
+        if task is not None:
+            if not task.done() and not task.cancelling():
+                task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        if self._watcher is not None:
+            self._watcher.cancel()
+            await asyncio.gather(self._watcher, return_exceptions=True)
+        if self._upstream is not None:
+            # A fallback forwarder can be cancelled even before its first step.
+            await self._upstream.aclose()
+
+    def _check_cancelled(self) -> None:
+        if self.close_on_cancel and (
+            self._closing is not None
+            or (self._signal is not None and self._signal.is_set())
+        ):
+            raise asyncio.CancelledError
+
     def attach_task(self, task: asyncio.Task) -> None:
         self._producer_task = task
         task.add_done_callback(self._on_task_done)
 
     def _on_task_done(self, task: asyncio.Task) -> None:
+        if self.close_on_cancel and self._watcher is not None:
+            self._watcher.cancel()
         if task.cancelled():
+            if self.close_on_cancel and not self._result_future.done():
+                self._result_future.cancel()
+                self._queue.put_nowait(None)
             return
         exc = task.exception()
         if exc and not self._result_future.done():
@@ -384,7 +442,14 @@ class MessageStream:
     async def __anext__(self) -> StreamEvent:
         if self._ended:
             raise StopAsyncIteration
-        item = await self._queue.get()
+        try:
+            self._check_cancelled()
+            item = await self._queue.get()
+            self._check_cancelled()
+        except asyncio.CancelledError:
+            if self.close_on_cancel:
+                await self.aclose()
+            raise
         if item is None:
             self._ended = True
             raise StopAsyncIteration
@@ -401,6 +466,17 @@ class MessageStream:
         Producer exceptions are NOT re-raised here; they were already
         surfaced via the result future or the stream's error events.
         """
+        try:
+            self._check_cancelled()
+            msg = await self._joined_result()
+            self._check_cancelled()
+            return msg
+        except asyncio.CancelledError:
+            if self.close_on_cancel:
+                await self.aclose()
+            raise
+
+    async def _joined_result(self) -> AssistantMessage:
         msg = await self._result_future
         task = self._producer_task
         # Don't await ourselves — providers may call result() from inside
@@ -676,6 +752,9 @@ class StreamOptions(BaseModel):
     signal: asyncio.Event | None = None
     on_payload: OnPayloadCallback | None = None
     on_response: OnResponseCallback | None = None
+    # Per-attempt notification, not a billing event. None revokes an earlier
+    # observation if subsequent packets conflict. Never persist on this hook.
+    on_terminal_usage: Callable[[Usage | None], None] | None = None
     on_model_attempt: OnModelAttemptCallback | None = None
 
 
