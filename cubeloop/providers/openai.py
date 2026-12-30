@@ -13,6 +13,7 @@ from cubeloop.providers.capability import (
     apply_temperature,
 )
 from cubeloop.errors import EmptyCompletion
+from cubeloop.providers._openai_usage import OpenAIUsage
 from cubeloop.providers.base import (
     AssistantMessage,
     BaseProvider,
@@ -100,6 +101,7 @@ class OpenAIProvider(BaseProvider):
         options: StreamOptions | None = None,
     ) -> MessageStream:
         opts = options or StreamOptions()
+        evidence = OpenAIUsage(opts)
         ms = MessageStream()
 
         api_messages: list[dict[str, Any]] = []
@@ -126,6 +128,7 @@ class OpenAIProvider(BaseProvider):
         async def _produce() -> None:
             body: dict | None = None
             exc: BaseException | None = None
+            http_response = None
             try:
                 nonlocal kwargs
                 kwargs = await invoke_on_payload(opts.on_payload, kwargs, model)
@@ -244,27 +247,10 @@ class OpenAIProvider(BaseProvider):
                         if st:
                             service_tier = st
 
+                    evidence.chat(chunk)
                     if getattr(chunk, "usage", None) is not None:
                         final_usage = chunk.usage
-                        u = chunk.usage
-                        prompt_tokens = getattr(u, "prompt_tokens", 0) or 0
-                        cached_tokens = (
-                            getattr(
-                                getattr(u, "prompt_tokens_details", None),
-                                "cached_tokens",
-                                0,
-                            )
-                            or 0
-                        )
-                        # ``input_tokens`` is the uncached prompt portion; the
-                        # cached prefix is reported separately. This matches
-                        # the Responses/faux providers' accounting so cost
-                        # aggregation across providers doesn't double-count.
-                        partial.usage = Usage(
-                            input_tokens=max(prompt_tokens - cached_tokens, 0),
-                            output_tokens=getattr(u, "completion_tokens", 0) or 0,
-                            cache_read_tokens=cached_tokens,
-                        )
+                    partial.usage = evidence.normal
 
                     if response_id is None and getattr(chunk, "id", None):
                         response_id = chunk.id
@@ -272,6 +258,7 @@ class OpenAIProvider(BaseProvider):
                     if opts.signal and opts.signal.is_set():
                         aborted = partial.model_copy(
                             update={
+                                "usage": evidence.on_failure(),
                                 "stop_reason": "aborted",
                                 "error_message": "Request was aborted",
                             }
@@ -524,13 +511,17 @@ class OpenAIProvider(BaseProvider):
                     text=current_text,
                     tool_calls_in_progress=tool_calls_in_progress,
                     finish_reason=final_finish_reason,
-                    usage=final_usage,
+                    usage=final_usage if evidence.normal.model_fields_set else None,
                 )
                 await self._emit(ms, StreamEvent(type="done"), model)
                 ms.set_result(partial)
 
             except BaseException as e:
                 exc = e
+                if ms.close_on_cancel and isinstance(e, asyncio.CancelledError):
+                    # The owned stream wakes the consumer directly. Do not
+                    # accidentally enter a retry or block on an error listener.
+                    raise
                 # Classify SDK stream-level errors that the narrow create()
                 # try/except didn't catch — async-for-chunk iteration errors
                 # (mid-stream connection drops, timeouts) arrive here raw.
@@ -553,7 +544,7 @@ class OpenAIProvider(BaseProvider):
                     retry_after=ev.retry_after,
                     tokens_in=ev.tokens_in,
                     context_window=ev.context_window,
-                    usage=Usage(),
+                    usage=evidence.on_failure(),
                     timestamp=time.time(),
                     provider_id=ev.provider_id or model.provider_id,
                     model_id=ev.model_id or model.id,
@@ -563,9 +554,15 @@ class OpenAIProvider(BaseProvider):
                 if not isinstance(e, Exception):
                     raise
             finally:
-                await _fire_response_listeners(
-                    self._response_listeners, body, model, exc
-                )
+                try:
+                    # A suspended response or chunk listener may exit outside
+                    # the SDK iterator. Only release this request's response.
+                    if ms.close_on_cancel and http_response is not None:
+                        await http_response.aclose()
+                finally:
+                    await _fire_response_listeners(
+                        self._response_listeners, body, model, exc
+                    )
 
         ms.attach_task(asyncio.create_task(_produce()))
         return ms

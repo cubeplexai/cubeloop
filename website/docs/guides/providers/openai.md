@@ -199,3 +199,19 @@ provider.
 - [Custom Provider](./custom) — write your own from scratch.
 - [Recipes → Multi-Provider Failover](../../recipes/multi-provider-failover)
   — combine both providers for resilience.
+
+## Usage on interrupted streams
+
+A failed or aborted request can still have measured token usage. Chat
+Completions can send usage after the finish reason. Responses attaches usage
+to a terminal event. Both adapters retain a final report on failure when
+the input, output and total agree, cached input is in range and the packets
+belong to the same response. Missing or conflicting evidence leaves a blank
+`Usage()`. Check `usage.model_fields_set` before interpreting its defaults.
+
+If a consumer may be cancelled before it receives the result, set the
+synchronous `StreamOptions.on_terminal_usage` callback for each attempt.
+It receives an isolated `Usage` copy and may later receive `None` to revoke
+a conflicting report. Keep this observation in memory until finalization.
+A callback alone does not establish success, authorize billing or settle a
+retry. Preserve cancellation and close each attempt once.

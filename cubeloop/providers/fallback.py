@@ -484,6 +484,10 @@ class FallbackBoundModel:
                                         raise
 
                             outer.attach_task(asyncio.create_task(_forward()))
+                            if getattr(inner, "close_on_cancel", False):
+                                outer.own_producer(
+                                    options.signal if options else None, upstream=inner
+                                )
                             return outer
 
                 assert err is not None

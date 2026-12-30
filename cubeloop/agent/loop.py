@@ -24,6 +24,7 @@ from cubeloop.providers.base import (
     AssistantMessage,
     BoundModel,
     Message,
+    MessageStream,
     StreamOptions,
     ToolCall,
     ToolResultMessage,
@@ -838,6 +839,18 @@ async def _stream_assistant_response(
         options=options,
     )
 
+    try:
+        return await _consume_stream(stream, context, emit)
+    except BaseException:
+        # A listener may be suspended between two __anext__ calls.
+        if getattr(stream, "close_on_cancel", False):
+            await stream.aclose()
+        raise
+
+
+async def _consume_stream(
+    stream: MessageStream, context: AgentContext, emit: Callable
+) -> AssistantMessage:
     partial_message: AssistantMessage | None = None
     added_partial = False
 
